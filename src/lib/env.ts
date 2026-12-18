@@ -51,6 +51,12 @@ export function getGroqConfig(): { apiKey: string; model: string } {
   return { apiKey, model };
 }
 
+/**
+ * Default voice: "Jessica" — a warm, cute female stock voice.
+ * Works on the ElevenLabs free plan and speaks Urdu via eleven_multilingual_v2.
+ */
+export const DEFAULT_ELEVENLABS_VOICE_ID = "cgSgspJ2msm6clMCkdW9";
+
 export function getElevenLabsConfig(): {
   apiKey: string;
   voiceId: string;
@@ -61,10 +67,7 @@ export function getElevenLabsConfig(): {
     throw new MissingEnvError("ELEVENLABS_KEY");
   }
 
-  const voiceId = process.env.VOICE_ID?.trim();
-  if (!voiceId) {
-    throw new MissingEnvError("VOICE_ID");
-  }
+  const voiceId = process.env.VOICE_ID?.trim() || DEFAULT_ELEVENLABS_VOICE_ID;
 
   const modelId =
     process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_multilingual_v2";
@@ -175,9 +178,7 @@ export function getServiceReadiness() {
       : isProductionEnv()
         ? "unconfigured"
         : "sqlite-dev",
-    elevenlabs: Boolean(
-      process.env.ELEVENLABS_KEY?.trim() && process.env.VOICE_ID?.trim()
-    ),
+    elevenlabs: Boolean(process.env.ELEVENLABS_KEY?.trim()),
     googleOAuth: Boolean(
       process.env.GOOGLE_CLIENT_ID?.trim() &&
         process.env.GOOGLE_CLIENT_SECRET?.trim() &&

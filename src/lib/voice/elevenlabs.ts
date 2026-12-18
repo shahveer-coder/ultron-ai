@@ -38,8 +38,10 @@ export async function synthesizeSpeech(
         text,
         model_id: modelId,
         voice_settings: {
-          stability: 0.45,
-          similarity_boost: 0.78,
+          stability: 0.4,
+          similarity_boost: 0.8,
+          style: 0.2,
+          use_speaker_boost: true,
         },
       }),
     });
