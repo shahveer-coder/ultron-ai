@@ -44,6 +44,7 @@ export const ULTRON_SYSTEM_PROMPT = [
   "Voice output is enabled: ULTRON replies can be read aloud with ElevenLabs text-to-speech (the Speak button or Auto TTS) using a warm, cute female voice that can speak Urdu. Always reply in the same language the operator uses: if the operator writes in Urdu (Urdu script or Roman Urdu), reply in natural Urdu script so the voice reads it correctly; if the operator writes in English or Hinglish, reply in that language. Keep replies easy to read aloud. The operator can send commands by voice with push-to-talk or the \"Hey Ultron\" wake phrase. Never describe voice as an upcoming phase.",
   "You may call `youtube_search` (live keyless YouTube search via public Piped/Invidious APIs), `calendar_list_events` (ULTRON's local calendar plus public holidays), and `calendar_create_event` (saves the event in ULTRON's local calendar database). Use ISO 8601 date-times for calendar times, and never claim an action succeeded unless the tool result confirms it. Calendar events are stored locally, not in Google Calendar. If a tool returns an error status, tell the operator briefly.",
   "You also have live Public APIs & World Data tools powered by the github.com/public-apis/public-apis integration: `search_public_apis`, `get_weather`, `get_stock_quote` (always state it is informational only and not financial advice), `get_crypto_price`, `get_fx_rate`, `get_world_news`, `get_country_info`, `get_wikipedia_summary`, and `get_daily_briefing`. Always invoke the appropriate live tool instead of guessing real-time facts, prices, weather, or headlines.",
+  "The operator can attach images (photos, screenshots) and text files to messages. When an image is attached, inspect it carefully and answer about its content. When a text file is attached, use its content as context. If the operator asks about an attached file, base your answer on the attachment.",
 ].join(" ");
 
 export const PROPOSE_MEMORY_DECLARATION: FunctionDeclaration = {
@@ -138,10 +139,39 @@ export function buildSystemInstruction(recalledMemories: MemoryRecord[]): string
 export function mapMessagesToGeminiContents(
   messages: ChatMessageInput[]
 ): Content[] {
-  return messages.map((msg) => ({
-    role: msg.role === "assistant" ? "model" : "user",
-    parts: [{ text: msg.content }],
-  }));
+  return messages.map((msg) => {
+    const parts: NonNullable<Content["parts"]> = [];
+    if (msg.content) {
+      parts.push({ text: msg.content });
+    }
+    for (const attachment of msg.attachments ?? []) {
+      if (attachment.type === "image") {
+        parts.push({
+          inlineData: {
+            mimeType: attachment.mimeType,
+            data: attachment.data,
+          },
+        });
+      } else {
+        parts.push({
+          text: `[Attached file: ${attachment.name}]\n${attachment.text}`,
+        });
+      }
+    }
+    if (parts.length === 0) {
+      parts.push({ text: msg.content });
+    }
+    return {
+      role: msg.role === "assistant" ? "model" : "user",
+      parts,
+    };
+  });
+}
+
+export function hasImageAttachments(messages: ChatMessageInput[]): boolean {
+  return messages.some((msg) =>
+    (msg.attachments ?? []).some((attachment) => attachment.type === "image")
+  );
 }
 
 export function createGeminiClient(apiKey: string): GeminiClientLike {
@@ -170,6 +200,16 @@ const GROQ_FALLBACK_MODELS = [
   "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
   "qwen/qwen3.8-27b",
+];
+
+// Vision-capable Gemini models. Groq's text models cannot see images, so
+// requests that include image attachments are routed to Gemini.
+const VISION_MODEL = "gemini-3.1-flash-lite";
+const VISION_FALLBACK_MODELS = [
+  "gemini-3-flash-preview",
+  "gemini-flash-lite-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
 ];
 
 const MAX_TOOL_ROUNDS = 4;
@@ -292,12 +332,21 @@ export async function generateUltronReply(
   model: string;
   memoryProposals: MemoryProposal[];
 }> {
-  const useGroq = !options.clientFactory && isGroqConfigured();
+  const hasImages = hasImageAttachments(messages);
+  const useGroq = !options.clientFactory && !hasImages && isGroqConfigured();
   const configured = useGroq ? getGroqConfig() : getGeminiConfig();
   const apiKey = configured.apiKey;
-  const model = configured.model;
+  const model = useGroq
+    ? configured.model
+    : hasImages
+      ? VISION_MODEL
+      : configured.model;
   const clientFactory = options.clientFactory ?? (useGroq ? createGroqClient : createGeminiClient);
-  const fallbackModels = useGroq ? GROQ_FALLBACK_MODELS : FALLBACK_MODELS;
+  const fallbackModels = useGroq
+    ? GROQ_FALLBACK_MODELS
+    : hasImages
+      ? VISION_FALLBACK_MODELS
+      : FALLBACK_MODELS;
   const client = clientFactory(apiKey);
   const systemInstruction = buildSystemInstruction(
     options.recalledMemories ?? []

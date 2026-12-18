@@ -21,6 +21,7 @@ import { AuthGate } from "@/components/AuthGate";
 import {
   ChatPanel,
   type RecalledMemorySummary,
+  type UiAttachment,
   type UiMessage,
 } from "@/components/ChatPanel";
 import { MemoryDrawer } from "@/components/MemoryDrawer";
@@ -142,13 +143,17 @@ export function UltronHud() {
       .catch(() => {});
   }, [sessionState.authenticated, memoryRefreshSignal]);
 
-  async function handleSendMessage(content: string) {
+  async function handleSendMessage(
+    content: string,
+    attachments?: UiAttachment[]
+  ) {
     setError(null);
     const userMessage: UiMessage = {
       id: crypto.randomUUID(),
       role: "user",
       content,
       timestamp: new Date().toISOString(),
+      attachments: attachments && attachments.length > 0 ? attachments : undefined,
     };
 
     const nextHistory = [...messages, userMessage];
@@ -161,10 +166,21 @@ export function UltronHud() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: nextHistory.map((m) => ({
-            role: m.role,
-            content: m.content,
-          })),
+          messages: nextHistory.map((m, index) => {
+            const isLatest = index === nextHistory.length - 1;
+            // Send attachments only with the newest message to keep payloads small.
+            if (isLatest && m.attachments && m.attachments.length > 0) {
+              return {
+                role: m.role,
+                content: m.content,
+                attachments: m.attachments,
+              };
+            }
+            return {
+              role: m.role,
+              content: m.content || "[attachment sent]",
+            };
+          }),
         }),
       });
 
